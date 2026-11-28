@@ -1,48 +1,54 @@
 # 文档规范与定位约定
 
-> 代码基准:`adrian@a243d9415da9a45a61dc9f98451c615bfad4ffcd`(工作区干净)。核实日期:2026-11-28。范围:本库全部篇目的记法、结构、验收标准。权威来源:`.progress/UPDATE-SPEC.md`(完整规范)与 `source-doc-4layer` / `source-doc-refresh` 两个 skill。
+> 代码基准:`adrian@b5024ba9`(HEAD,即文档库提交;被描述代码基准 `a243d941`,工作区干净)。核实日期:2026-11-28(v2 重写轮)。范围:本库全部篇目的记法、结构、**八条硬门禁**与验收标准。权威来源:`.progress/UPDATE-SPEC.md`(v2)与 `source-doc-4layer` / `source-doc-refresh` 两个 skill。
 
 ## 1. 每篇固定结构
 
 ```text
-头部代码基准行(分支@完整SHA + 工作区状态 + 核实日期 + 范围)
-0. 结论速览(0.1 能做什么;0.2 关键结论表)
-1. 生产视角(参与者/入口/前提 → 流程图 → 分支异常 → 真实例子;不出现函数名与行号)
-2. 开发视角(实现地图 → 数据流走读 → 开发图 → 规则/异常/常量表)
-3. 证据、缺口与源码索引(已回核 / [源码未确认] / [推断] / [待运行验证] 分栏 + 源码索引 + 关联篇)
+头部代码基准行(分支@完整SHA + 工作区状态 + 核实日期 + 范围/不覆盖)
+0. 结论速览(0.1 能做什么——纯生产语言;0.2 关键结论表 3-8 条)
+1. 生产视角(小结 → 参与者/入口/前置 → 流程图 → 输入处理输出 → 分支异常 → 真实例子含失败对照 → 边界;不出现函数名与行号)
+2. 开发视角(小结 → 实现地图 → 技术前置 → 调用链表 → 字段表 → 机制 why(M 节) → 开发图+表 → 联动清单 → 本篇未覆盖)
+3. 证据、缺口与源码索引(已回核区间/推断/未确认/索引)
 ```
 
-生产视角整体位于开发视角之前;每层先小结后细节;实质篇 ≥2 图(生产流程 + 开发实现)+ ≥3 表。
+## 2. 定位记法(符号+偏移,禁裸行号)
 
-## 2. 定位记法(符号+偏移,禁止裸行号正文引用)
+- Rust 方法:`文件 · `impl Type` · `method` `+0`(+0=fn 签名行,非 impl 行);跨 impl 必须写明所属 impl。
+- Rust 类型/自由函数/常量:`struct X`/`fn f`/`Const:NAME` `+0`。
+- TS:`file` · `name` `+0`;调用点明写「调用点 行号」。
+- 两个路径并列用 `、` 或表格分列(禁 `·` 连接)。
+- 运行期数据文件(auth.json/config.toml/各 .json 存储文件)**不用反引号**(非仓库文件,verify 不当路径解析)。
+- 文末源码索引可给 `文件:符号:绝对行号`(由 `sr_tools.py offset` 实测)。
+- 文件引用**一律全路径**(裸 basename 会让 verify 报疑似失效)。
 
-| 场景 | 写法 |
-|---|---|
-| Rust 固有方法 | `src-tauri/src/modules/<文件>`(`x.rs` 为模板写法,下同)· `impl Type` · `method` `+0`(+0 = fn 签名行) |
-| Rust trait impl | `src-tauri/src/modules/<文件>` · `impl Trait for Type` · `method` `+0`(跨 impl 必须写明所属 impl) |
-| Rust 类型/自由函数 | `<文件>` · `struct Name` / `fn f` `+0` |
-| TS/JS | `src/stores/<文件>` · `symbol` `+0` |
-| 调用关系 | 双方标注:调用方 `A+6` ↓ 被调用方 `B+0`;调用点写「调用点」 |
-| 行号 | 仅文末「源码索引」给 `文件:符号:绝对行号`;行号漂移用 `sr_tools.py offset` 实时重取 |
+## 3. 八条硬门禁(成稿判据,任一不过=返工)
 
-## 3. 事实红线(四标记)
+1. **先总结后铺开**:篇/节/小节三级小结;速览表不堆裸符号。
+2. **由浅入深**:现象→流程→代码;新手读前 1/3 知道「干嘛怎么用」,读中段知道「怎么运转」。
+3. **穷尽禁空洞**:每类配置/分支/异常有解释;列不全写「本篇未覆盖:…」;深水区必须建新深潜篇而非整块 `[源码未确认]`。
+4. **枚举表格化**:3+ 并列项禁段落堆砌。
+5. **必须画图**:生产流程图+开发实现图,节点真实,图下配前提/分支/终点。
+6. **关键机制必须举例**:≥1 完整例子(输入→每步→输出→失败对照),步骤对应源码锚点。
+7. **文字讲透 why**:每机制写「为什么/不这样会怎样/失效条件/影响面」(篇内 M 节)。
+8. **加深四维自检**:新手能学会/高手能参考/业务讲得细/技术讲得细,各一句佐证。
 
-`[源码未确认]`(找不到证据但不断定没有)/ `[源码未找到]`(全量查过确实无)/ `[推断]`(有据解释)/ `[待运行验证]`(需运行环境)。禁 `TODO/略/同上/相关配置`;否定结论必须给检索范围;代码默认值不得冒充线上值。
+## 4. 内容红线
 
-## 4. 本仓库特有陷阱(已踩实,新篇必读)
+禁臆测;否定结论记录检索范围;未读取标「未读取,不臆测」;宏生成符号回 derive 行;未实测标 `[待运行验证]`;冲突以当前工作区为准。禁 `TODO/略/同上/相关配置/按需处理/诸如此类/等等`。统一四标记:`[源码未确认]`/`[源码未找到]`/`[推断]`/`[待运行验证]`。
 
-| 陷阱 | 说明 | 首次记录 |
-|---|---|---|
-| include! 门面 | `src-tauri/src/modules/codex_account.rs`(23 分片)、`src-tauri/src/modules/claude_account.rs`(9 分片)、`src-tauri/src/commands/account.rs` 用 include! 把平铺文件拼进同一模块作用域;分片单独看不完整,符号可能「消失」 | 03/33 篇 |
-| `#[path]` 嵌套 | 物理平铺、逻辑嵌套(`account_cli_launch.rs` = `commands::account::cli_launch`);注册表以逻辑路径为准 | 14 篇 |
-| 同名两模块 | core 与 GUI 各有一个同名 secure_account_storage 模块(路径见 11 篇),职责不同(core 原语/GUI 轮换) | 11 篇 |
-| 运行期文件名 | config.json/server.json/*.sqlite 等是运行期数据文件非源码,verify 时写明「运行期数据文件」 | 13/50 篇 |
-| 模板写法 | `Xxx_account.rs` 等模式名不带反引号或加「模板写法」标注,避免被当真实路径 | 30 篇 |
-| AGENTS.md 漂移样例 | 「main.rs 三分支」实际转发逻辑在 lib.rs;「模块可混 js/css」已证实但具体分布需逐篇核 | 01 篇 |
+## 5. 校验与工具
 
-## 5. 工具与验收
+- `python3 .progress/sr_tools.py verify <篇>` 疑似失效=0 为门禁;`offset FILE SYM…` 实测符号行号;`locate/outline` 为 codegraph 不可用时的 L0 兜底。
+- 符号级校验独立于 verify(verify 只查路径);本轮全部锚点经 offset 实测。
+- 探查首选 codegraph_explore(L1);检索结果 ≤80 行,Read ≤200 行。
 
-- 定位/校验:`python3 docs/sourceReader/.progress/sr_tools.py {offset|verify|locate|outline}`。
-- 每篇落盘门禁:`verify <本篇>` 疑似失效 = 0(说明性引用与运行期文件名可解释放行)。
-- 全库终验:`verify docs/sourceReader/*.md` 一次 sweep + 符号级抽检。
-- 更新既有篇目遵循 `source-doc-refresh` skill;新增篇目先登记 `.progress/tasks.json`。
+## 6. 两大结构陷阱(引用前必读)
+
+- include! 门面:codex_account.rs(23 分片)、src-tauri/src/commands/codex.rs(7 分片)、claude_account.rs(9 分片)——物理文件 ≠ 注册/调用路径。
+- `#[path]` 平铺挂嵌套:如 `codex_cli_daemon_activity.rs` = `codex_cli_daemon` 的 activity 子模块。
+- 另:core 与 GUI 各有同名文件(secure_account_storage/account/windsurf_account 等),职责不同(GUI 多运行态三件,30 篇 M2)。
+
+## 7. 本库导航
+
+见 `README.md`(33 篇正文+学习路径);深水区三篇(26/27/28)是 v2 重写轮新增。

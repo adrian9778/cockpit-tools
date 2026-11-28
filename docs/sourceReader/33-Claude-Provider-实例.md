@@ -1,86 +1,99 @@
-# Claude Provider 实例(第四层)
+# Claude Provider 实例
 
-> 代码基准:`adrian@a243d9415da9a45a61dc9f98451c615bfad4ffcd`(工作区干净)。核实日期:2026-11-28。范围:Claude 账号门面(9 分片)、桌面 App 认证/Profile、OAuth provider、CLI 同步的模块组织与关键锚点;通用机制在 10/12 篇。
+> 代码基准:`adrian@b5024ba9`(HEAD,即文档库提交;被描述代码与建库基准 `a243d941` 一致,之后无应用源码改动;工作区干净)。核实日期:2026-11-28。范围:Claude 三件套的差异面——**API Key 供应商配置 + OAuth provider 双轨**、桌面 App 网关(26 篇关联)、9 分片门面;模式共性在 30 篇。**不覆盖**:桌面网关转发循环(26 篇已给 `handle_request` 锚)、加密轮换(11 篇)。
 
 ## 0. 结论速览
 
+### 0.1 Claude 接入的独特之处
+
+Claude 是「**双轨凭据+网关托管**」的样板:API Key 账号带完整供应商配置(base_url/model catalog/extra env,`ClaudeApiKeyProviderConfig`),OAuth 账号另有 provider 注册面;桌面 App 流量经**本地网关**(`claude_desktop_gateway`,26 篇已证 401 鉴权/模型列表/转发)。账号文件经 9 分片门面组织,GUI 侧 30 天密钥轮换(11 篇)在 Claude 存储上最先落地。
+
+### 0.2 关键结论
+
 | # | 结论 | 证据 |
 |---|---|---|
-| 1 | `claude_account.rs` 是 36 行 include! 门面,拼 9 个业务分片(存储/OAuth provider/cookie 快照/桌面 profile/桌面恢复/桌面 plan/桌面认证/CLI 同步/OAuth 更新)+ 4 个测试分片;`claude_desktop_code_sessions.rs` 以 `#[path]` 挂载且 **cfg 门控(any(test, target_os="macos"))** | `src-tauri/src/modules/claude_account.rs` 全文(行 4-16) |
-| 2 | 最大两分片:`claude_account_desktop_auth.rs`(3576 行)与 `claude_account_desktop_profile.rs`(3311 行),storage 1629 行 | 文件计数 |
-| 3 | Claude 登录有**双轨**:桌面登录三段式(`start_desktop_login`/`complete_desktop_login`/`cancel_desktop_login`)与标准 OAuth(`start_oauth_login`/`import_from_json`),前端命令对应 `claude_desktop_login_{complete,cancel}` 与 `claude_*` 族 | `src-tauri/src/modules/claude_account_desktop_auth.rs` · 行 724/761/776/1221/1233;前端 invoke 枚举 |
-| 4 | 桌面认证还有验证窗口:`open_desktop_verification_window(account_id)` | 同文件 · `+0`(行 804) |
-| 5 | CLI 侧联动:`import_cli_from_local`(从本机 Claude Code 配置导入)、`sync_cli_account_from_config_dir_if_same`、`claude_account_cli_sync.rs`(321 行) | 同文件 · `import_cli_from_local` `+0`(行 588)、`sync_cli_account_from_config_dir_if_same` `+0`(行 609) |
-| 6 | 存储:账号索引路径、load/touch/list/checked 同构;另有 sponsor base urls 同步、Claude Desktop 用户数据目录与 Claude Code 配置目录的默认路径解析 | `src-tauri/src/modules/claude_account_core_storage.rs` · 行 394/443/494/498/506/828/1075/1330 |
-| 7 | API Key 与桌面网关两种接入:`import_api_key`、`import_desktop_gateway`/`update_desktop_gateway`、快照合并入库 `upsert_account_from_snapshots`、`list_desktop_gateway_models` | `src-tauri/src/modules/claude_account_oauth_provider.rs` · 行 14(config struct)/187/591/605/749/772 |
-| 8 | cookie 快照机制:`claude_account_cookie_snapshot.rs`(181 行)+ 独立测试模块 | 门面行 6/24-26 |
-| 9 | 前端命令面含 CLI 启动命令族:`claude_get_cli_launch_command`/`claude_execute_cli_launch_command`/`claude_apply_cli_account_to_user_config`/`claude_get_instance_launch_command`/`claude_execute_instance_launch_command` | 前端 invoke 枚举 |
+| 1 | API Key 供应商配置是**结构化对象**:`ClaudeApiKeyProviderConfig`——桌面网关配置的 update/save/import 三命令共用 | `src-tauri/src/modules/claude_account_oauth_provider.rs` · `ClaudeApiKeyProviderConfig` `+0`(14);调用关系图 |
+| 2 | `import_api_key` 是完整规范化管线:normalize_claude_api_key→model_catalog→account_id→provider base_url→extra env→官方 base_url 识别 | 同文件 import_api_key 调用面 |
+| 3 | 账号文件经 **9 分片门面**(claude_account.rs include!)——00 篇结构陷阱表 | `src-tauri/src/modules/claude_account.rs` |
+| 4 | 桌面网关有独立鉴权:本地 api_key 校验 401(`/v1/models` 列表从 desktop_models 生成,支持 1m 上下文标记) | `claude_desktop_gateway.rs` · `handle_request` `+0`(315-384,26 篇引用) |
+| 5 | 命令族 claude:: 30(14 篇;注册于 `src-tauri/src/lib.rs`)——三家中最多,含桌面网关管理 | 注册面见 14 篇命令族计数 |
+| 6 | GUI 密钥 30 天轮换的实战场:GUI `secure_account_storage`(11 篇 M5)最先服务 Claude 账号面 | 双 secure_account_storage 职责(00 篇表) |
+
+---
 
 ## 1. 生产视角
 
-- 用户可在 Claude 页用桌面登录(拉起/联动 Claude 桌面 App,必要时开验证窗口)或标准 OAuth;也能从本机 Claude Code CLI 配置直接导入账号。
-- API Key 与「桌面网关」两种接入都可导入;账号支持从 JSON 导入与快照合并。
-- CLI 启动:可生成/执行 Claude CLI 启动命令,并把账号应用到用户配置(`claude_apply_cli_account_to_user_config`)。
+### 1.1 双轨场景
 
-### 1.1 生产流程图(双轨登录)
+| 场景 | 路径 | 用户可见 |
+|---|---|---|
+| API Key 接入 | import_api_key 规范化管线 | 账号带供应商配置(model catalog/extra env) |
+| OAuth 接入 | provider 注册面 | 官方登录凭据 |
+| 桌面 App 使用 | 本地网关(独立 api_key 鉴权) | Claude App 指向本地端点即用 |
+| 多账号切换 | 9 分片账号面+网关配置切换 | App 凭据/网关同步换 |
+
+### 1.2 生产流程图(桌面 App 经网关)
 
 ```mermaid
 flowchart TD
-    U[用户在 Claude 页登录] --> T{选哪条轨?}
-    T -->|桌面登录| D[start_desktop_login<br/>必要时开验证窗口]
-    D --> D2[complete_desktop_login<br/>可 cancel]
-    T -->|标准 OAuth| O[start_oauth_login<br/>import_from_json 亦可]
-    T -->|本机 CLI| C[import_cli_from_local<br/>从 Claude Code 配置导入]
-    T -->|API Key / 桌面网关| K[import_api_key /<br/>import_desktop_gateway]
-    D2 --> S[core_storage 统一入库<br/>通用加密存储]
-    O --> S
-    C --> S
-    K --> S
-    S --> L[账号列表可见]
+    APP[Claude 桌面 App] -->|本地端点| GW[claude_desktop_gateway<br/>本地 api_key 鉴权]
+    GW -->|401| REJ[密钥不符拒绝]
+    GW -->|GET /v1/models| MODELS[desktop_models 列表<br/>supports1m 标记]
+    GW -->|业务请求| FWD[map_request_body→转发上游]
+    FWD --> OK[响应回 App]
 ```
 
-- 前提:桌面轨要求本机 Claude 桌面 App;CLI 轨要求本机装过 Claude Code。
-- 分支:四类入口;macOS 门控的会话模块仅 mac 生效。
-- 终点:所有入口经 core_storage 收口。
+- **前提**:网关运行;App 配置了本地 api_key。
+- **分支**:鉴权/模型列表/转发。
+- **终点**:App 无感使用 Cockpit 管理的凭据。
+
+### 1.3 一次真实操作示例
+
+**主例:API Key 账号导入并接桌面网关**
+
+1. 用户粘贴 Anthropic API Key → `import_api_key` 管线:key 规范化→模型目录→账号 ID→base_url(官方识别)→extra env。
+2. 入库(9 分片门面背后的加密管线);GUI 轮换窗口开始计时。
+3. 桌面网关按 `ClaudeApiKeyProviderConfig` 保存配置(update/save_desktop_gateway)。
+4. Claude App 指向本地端点 → `/v1/models` 返回 desktop_models;业务请求鉴权后转发。
+5. 用户在 App 内正常对话;Cockpit 侧用量可见。
+
+**失败对照**:App 用错本地密钥 → 网关 401「Unauthorized」——与上游凭据无关,提示检查本地密钥即可。
+
+---
 
 ## 2. 开发视角
 
-| 职责 | 锚点 |
+### 2.1 实现地图
+
+| 职责 | 文件 · 符号 | 说明 |
+|---|---|---|
+| 供应商配置 | `src-tauri/src/modules/claude_account_oauth_provider.rs`(1037 行) · `ClaudeApiKeyProviderConfig` `+0`(14) | 桌面网关配置载体 |
+| 账号门面 | `src-tauri/src/modules/claude_account.rs`(9 分片 include!,00 篇表) | 分片间共享作用域 |
+| 桌面网关 | `src-tauri/src/modules/claude_desktop_gateway.rs` · `handle_request` `+0`(315)、`GatewayRuntime` `+0`(39,26 篇引用)、`generate_local_api_key`(210) | 独立鉴权域 |
+| 轮换 | GUI secure_account_storage.rs(11 篇,全路径见该篇索引) | 30 天窗口 |
+| 命令族 | claude:: 30(14 篇) | 含网关管理四命令(update/save/import_desktop_gateway) |
+
+### 2.2 核心机制与 why(差异点)
+
+**M1 API Key 账号自带「供应商配置」而非裸 key** —— ClaudeApiKeyProviderConfig 承载 base_url/catalog/env。**为什么**:Claude 生态第三方中转普遍;中转的模型目录与官方不同,配置必须随账号走。**影响面**:导入管线的规范化字段集即兼容面。
+
+**M2 桌面网关独立鉴权域** —— 本地 api_key 与上游凭据分离(generate_local_api_key)。**为什么**:App 只认得「一个本地密钥」;上游凭据轮换不要求 App 重配。**影响面**:本地密钥泄露面=本机;26 篇同款纪律。
+
+### 2.3 后续引用与修改联动清单
+
+| 改动 | 同步检查 |
 |---|---|
-| 门面 | `src-tauri/src/modules/claude_account.rs` 行 4-16(分片列表) |
-| 桌面登录 | `src-tauri/src/modules/claude_account_desktop_auth.rs` · 行 724/761/776/804;JSON/OAuth 入口行 1221/1233 |
-| CLI 同步 | 同文件 · 行 588/609;`src-tauri/src/modules/claude_account_cli_sync.rs` |
-| 存储 | `src-tauri/src/modules/claude_account_core_storage.rs` · 行 394-1330 锚点 |
-| API Key/网关 | `src-tauri/src/modules/claude_account_oauth_provider.rs` · 行 14/187/591/605/749/772 |
-| 会话(macOS 门控) | `src-tauri/src/modules/claude_desktop_code_sessions.rs`(299 行,`#[path]` + cfg) |
-| 桌面 profile/恢复/plan | `claude_account_desktop_profile.rs`(3311)/`claude_account_desktop_restore.rs`(206)/`claude_account_desktop_plan.rs`(168)(未读 `[源码未确认]`) |
+| ProviderConfig 字段 | import 管线+网关消费+34 篇矩阵 |
+| 门面分片 | 00 篇陷阱表;include 顺序 |
+| 网关鉴权 | generate_local_api_key 生命周期 |
 
-- 数据流:桌面登录/OAuth/CLI 导入/API Key → 各入口 payload → `core_storage` 统一 load/list → 通用加密存储(10 篇)。
+**本篇未覆盖**:桌面网关转发/映射函数体(`map_request_body`/`forward_request`,26 篇锚点已给 `[源码未确认]`);OAuth provider 注册流程细节;9 分片各自职责表。
 
-### 2.1 开发实现图
-
-```mermaid
-flowchart LR
-    FACADE[claude_account.rs 门面<br/>include! 9 分片] --> ST[core_storage:1629<br/>index/load/list/checked<br/>desktop+code 目录解析]
-    FACADE --> AUTH[desktop_auth:3576<br/>桌面登录三段+验证窗口<br/>OAuth/JSON/CLI 导入入口]
-    FACADE --> PROV[oauth_provider:1037<br/>API Key/桌面网关/快照合并]
-    FACADE --> CS[cookie_snapshot:181]
-    FACADE --> SYNC[cli_sync:321]
-    FACADE --> PROF[desktop_profile:3311<br/>restore/plan]
-    AUTH --> ST
-    PROV --> ST
-    ST --> CORE[cockpit-core 通用存储]
-    SESSION[claude_desktop_code_sessions<br/>cfg(test,macos)] -.-> FACADE
-```
-
-- 前提:分片共享同一模块作用域(include!,30 篇陷阱表)。
-- 分支:macOS 门控分片仅 mac 或测试编译。
-- 终点:全部入口收口 core_storage → 通用加密存储。
-- 修改联动:桌面认证改动须过 4 个测试分片;macOS 门控分片改动须验证非 macOS 编译。
+---
 
 ## 3. 证据、缺口与源码索引
 
-- 已回核:门面全文;三模块公开函数面;前端命令枚举;行数。
-- `[源码未确认]`:desktop_auth/profile 函数体;cookie 快照机制;`src-tauri/src/modules/claude_account_oauth_updates.rs`(89 行)。
-- 源码索引:`src-tauri/src/modules/claude_account.rs:4:门面include`;`src-tauri/src/modules/claude_account_desktop_auth.rs:588:import_cli_from_local;724:start_desktop_login;761:complete_desktop_login;804:open_desktop_verification_window;1221:import_from_json;1233:start_oauth_login`;`src-tauri/src/modules/claude_account_core_storage.rs:394:accounts_index_path_string;1075:get_default_claude_desktop_user_data_dir;1330:get_default_claude_code_config_dir`;`src-tauri/src/modules/claude_account_oauth_provider.rs:14:ClaudeApiKeyProviderConfig;605:import_api_key;749:import_desktop_gateway`。
-- 关联:12(OAuth)、30(模式)、10(存储)、03(导入对照)。
+- **已回核**:provider 配置符号与调用面;网关 handle_request 段(26 篇已核);门面分片数(00 篇)。
+- **`[源码未确认]`**:见 2.3。
+- **源码索引**:`src-tauri/src/modules/claude_account_oauth_provider.rs:14:ClaudeApiKeyProviderConfig`;`src-tauri/src/modules/claude_desktop_gateway.rs:39:GatewayRuntime;210:generate_local_api_key;315:handle_request`;`src-tauri/src/modules/claude_account.rs`(9 分片门面)。
+- **关联**:30(模式)、26(网关同构)、11(轮换)、34(矩阵)。

@@ -1,110 +1,86 @@
-# Provider 矩阵与差异一览(第四层)
+# Provider 矩阵与差异一览
 
-> 代码基准:`adrian@a243d9415da9a45a61dc9f98451c615bfad4ffcd`(工作区干净)。核实日期:2026-11-28。范围:16 个账号 provider 的三件套存在性矩阵、认证方式差异、特殊模块索引;每家内部见 30-33 与对应深潜篇。矩阵由逐 provider 文件枚举生成,不是文档推断。
+> 代码基准:`adrian@b5024ba9`(HEAD,即文档库提交;被描述代码与建库基准 `a243d941` 一致,之后无应用源码改动;工作区干净)。核实日期:2026-11-28。范围:各账号 provider 的三件套**存在性矩阵**(当日文件枚举生成)、认证方式差异、逻辑所在 crate、命令族规模;本篇是索引篇——逐家深潜见 30-33(Codex/Antigravity 在 10-28)。
 
 ## 0. 结论速览
 
-| # | 结论 | 证据 |
+### 0.1 这张矩阵怎么读
+
+每行一个 provider,三列回答「三件套在不在 GUI 侧、逻辑住在哪个 crate、命令族多大」。矩阵由 `ls src-tauri/src/modules/` 当日枚举生成,不是推断;core 侧平行件(CLI 共用)另行标注。
+
+### 0.2 三件套存在性矩阵(GUI 侧,当日枚举)
+
+| Provider | account | instance | oauth 件 | 逻辑所在 crate | 命令族(14 篇) | 深潜篇 |
+|---|---|---|---|---|---|---|
+| Windsurf | ✓ | ✓ | ✓(2445 行) | GUI 为主+core 平行 | 18 | 31 |
+| Kiro | ✓ | ✓ | ✓(GUI 3333+core 2657) | **core 重逻辑**(CLI 共用) | 16 | 32 |
+| Claude | ✓(9 分片门面) | ✓ | ✓(命名变体:`claude_account_oauth_provider.rs` 1037 行) | GUI 为主 | 30 | 33 |
+| WorkBuddy | ✓ | ✓ | ✓ | GUI 为主 | 31 | 同模式 |
+| Grok | ✓ | ✓ | ✓ | GUI 为主+native 网关头(26 篇) | 21 | 同模式 |
+| Zed | ✓ | ✓ | ✓ | GUI 为主 | 21 | 同模式 |
+| Trae | ✓ | ✓ | ✓ | GUI 为主 | 25 | 同模式 |
+| Cursor | ✓ | ✓ | ✓ | GUI 为主 | 16 | 同模式 |
+| Minimax Code | ✓ | ✓ | ✓ | GUI 为主 | 24 | 同模式 |
+| GitHub Copilot | ✓ | ✓ | ✓ | GUI 为主 | —(见 14 篇) | 同模式 |
+| CodeBuddy | ✓ | ✓ | ✓ | GUI 为主;另有 `codebuddy_cn_*` 双变体 | —(cn 另计) | 同模式 |
+| Qoder | ✓ | ✓ | —(oauth 件在 **core**:core 有 `qoder_oauth.rs`) | core 重逻辑 | 17 | 同模式 |
+| Qoder CN | 见 qoder 系(cn 变体,文件命名未单独匹配 `[待核]`) | | | | 20 | 同模式 |
+| Codex | 23 分片门面 | —(实例经本地访问网关,26 篇) | codex_oauth.rs 2269 行(12 篇) | 双 crate 平行 | 193 | 20-28 |
+| Antigravity | core account.rs(10 篇) | instance.rs | oauth.rs(12 篇 Google client) | 双 crate 平行 | 32(commands::account::) | 10/11 |
+
+---
+
+## 1. 差异轴总表
+
+### 1.1 认证流类型(最大的变化轴,30 篇 M 节)
+
+| 类型 | Provider | 特征 |
 |---|---|---|
-| 1 | 16 个 provider 全部有 `{provider}_account.rs`;除 workbuddy_ai 外全部有 `{provider}_instance.rs`;OAuth 模块除 claude、qoder 外全部有 | 逐 provider 文件枚举(2026-11-28,见 2.1 矩阵) |
-| 2 | claude 用桌面认证套件(desktop_auth/profile/plan/restore + gateway)替代标准 oauth 模块 | `src-tauri/src/modules/claude_account.rs` 门面(33 篇) |
-| 3 | qoder 命令面只有 `qoder_oauth_login_{cancel,complete}` 无 start,配套 `qoder_open_client` —— 登录由客户端拉起而非浏览器授权 | 前端 invoke 枚举;`src-tauri/src/modules/qoder_native.rs`、`qoder_cn_clients.rs` 存在 |
-| 4 | zcode 用 `zcode://` deep-link 回调(不走本地 HTTP 回调服务器) | `src-tauri/src/lib.rs:361`(12 篇) |
-| 5 | 地区变体独立成套:codebuddy_cn(三件全)、qoder_cn(命令面 + `qoder_cn_clients.rs`) | 文件枚举 |
-| 6 | 借用通道:codex 可经 grok/workbuddy/zcode 的 provider 通道出流量;t3code 以 `t3code_qoder_provider.rs` 挂在 qoder 侧 | `src-tauri/src/modules/codex_account.rs` include 列表;`src-tauri/src/modules/t3code_qoder_provider.rs` |
-| 7 | ChatGPT 套餐授权独立:`src-tauri/src/modules/chatgpt_plan.rs`(+ oauth/authorization lifecycle/background 测试),服务 Codex 的 plan 形态 | modules/ 清单(`chatgpt_plan*`) |
-| 8 | antigravity(本应用同名体系)不走 provider 三件套,用 core 通用 `Account`/`add_account` | 02 篇 `src/services/accountService.ts` |
+| 浏览器 OAuth(回环回调) | Windsurf(GitHub)、Antigravity(Google)、Codex(ChatGPT,12 篇) | 12 篇回环服务器五件流 |
+| 设备授权流 | Kiro(AWS IDC) | 两步:注册客户端→设备码轮询 |
+| API Key + 供应商配置 | Claude(双轨)、Cursor、Minimax Code 等 | 结构化配置对象随账号 |
+| 多轨并存 | Claude(API Key+OAuth)、Windsurf(OAuth+密码+本地收编) | 31/33 篇 |
 
-## 1. 生产视角:矩阵怎么读
+### 1.2 逻辑所在 crate 的三种分布
 
-用户侧边栏看到的每个工具页,对应矩阵一行。认证列决定「登录按钮」的行为(浏览器授权/设备码/桌面 App/客户端拉起);实例列决定有没有「实例页」;变体列提示同一家可能有国区/国际两套账号。
-
-### 1.1 生产流程图(按矩阵路由)
-
-```mermaid
-flowchart LR
-    U[用户进入某 provider 页] --> M{查矩阵行}
-    M -->|标准三件套| S[浏览器 OAuth 回调<br/>12 篇三段式]
-    M -->|claude| C[桌面认证套件双轨<br/>33 篇]
-    M -->|kiro| K[AWS 设备授权<br/>32 篇]
-    M -->|qoder| Q[客户端拉起<br/>open_client]
-    M -->|zcode| Z[zcode:// 深链回调]
-    S --> ACC[账号入库 10 篇]
-    C --> ACC
-    K --> ACC
-    Q --> ACC
-    Z --> ACC
-    ACC --> I{有 instance 模块?}
-    I -->|是除 workbuddy_ai| IP[实例页可配置启动]
-    I -->|workbuddy_ai| NO[无实例页]
-```
-
-- 前提:provider 行与矩阵一致(以文件存在性为准,非文档记忆)。
-- 分支:六类认证路径;实例有无两态。
-- 终点:账号入库;实例按矩阵路由。
-
-## 2. 开发视角
-
-### 2.1 三件套存在性矩阵(文件枚举,1=有)
-
-| provider | account | instance | oauth(标准模块) | 认证方式(代码证据) | 备注 |
-|---|---|---|---|---|---|
-| codex | 1 | 1 | 1 | OAuth + API Key 双形态(20/25 篇) | 最大子系统;device auth 命令存在 |
-| claude | 1 | 1 | 0 | 桌面认证套件 + 标准 OAuth 入口在 desktop_auth 内(33 篇) | desktop_* 五分片 + gateway |
-| windsurf | 1 | 1 | 1 | 浏览器回调 + Firebase 换凭证(12/31 篇) | windsurf_devin_oauth 变体 |
-| kiro | 1 | 1 | 1 | AWS OIDC 设备授权(32 篇) | idc_token + import_credentials |
-| cursor | 1 | 1 | 1 | 标准 oauth 模块 | 15 篇:CLI 支持 membership_type |
-| github_copilot | 1 | 1 | 1 | 标准 oauth 模块 | CLI 支持 copilot_plan |
-| grok | 1 | 1 | 1 | 标准 oauth 模块 | 被 codex 借用通道 |
-| qoder | 1 | 1 | 0 | `qoder_oauth_login_{cancel,complete}` + `qoder_open_client`(客户端拉起) | qoder_native/qoder_cn_clients/t3code_qoder_provider |
-| trae | 1 | 1 | 1 | 标准 oauth 模块 | — |
-| zed | 1 | 1 | 1 | 标准 oauth 模块 | — |
-| zcode | 1 | 1 | 1 | `zcode://` deep-link(12 篇) | — |
-| codebuddy | 1 | 1 | 1 | 标准 oauth 模块 | 国际版 |
-| codebuddy_cn | 1 | 1 | 1 | 标准 oauth 模块 | 国区独立三件 |
-| minimax_code | 1 | 1 | 1 | 标准 oauth 模块 | — |
-| workbuddy | 1 | 1 | 1 | 标准 oauth 模块 | 被 codex 借用通道 |
-| workbuddy_ai | 1 | **0** | 1 | 标准 oauth 模块 | 唯一无 instance 模块者 |
-
-### 2.2 矩阵之外的关联模块
-
-| 模块 | 归属 | 作用 |
+| 分布 | Provider | 原因(30 篇 M1/M2) |
 |---|---|---|
-| `src-tauri/src/modules/chatgpt_plan.rs`(+ 测试) | codex 域 | ChatGPT plan 授权生命周期/后台任务 |
-| `src-tauri/src/modules/windsurf_devin_oauth.rs` | windsurf 域 | Devin 认证变体(31 篇) |
-| `src-tauri/src/modules/t3code_qoder_provider.rs` | qoder 域 | T3 经 qoder 通道 |
-| `src-tauri/src/modules/qoder_cn_clients.rs`、`qoder_native.rs`、`qoder_quota_alert.rs` | qoder 域 | 国区客户端/原生的启动与配额告警 |
-| `src-tauri/src/modules/antigravity_*`(约 12 个非测试文件) | antigravity 域 | 本应用同名桌面体系(composer/status/token_usage/wakeup 等) |
-| `crates/cockpit-core/src/modules/*_account.rs` | core | CLI 共享的账号逻辑(codex/cursor/github_copilot 等) |
+| GUI 为主 | 多数 | 实例/回环是 GUI 设施 |
+| core 重逻辑 | Kiro、Qoder(oauth) | CLI 需要同一凭据逻辑 |
+| 双 crate 平行 | Windsurf/Codex/Antigravity | GUI 多运行态三件,core 保持纯存储 |
 
-### 2.3 矩阵图
+### 1.3 目标 App 凭据存储格式(instance 件的隐藏差异)
 
-```mermaid
-flowchart TD
-    M[16 provider 矩阵] --> A[标准三件套 ×12<br/>oauth+instance 齐]
-    M --> B[变体群]
-    M --> C[特例群]
-    B --> B1[codebuddy_cn / qoder_cn<br/>地区独立]
-    B --> B2[windsurf_devin<br/>认证变体]
-    B --> B3[t3code→qoder / codex借grok·workbuddy·zcode<br/>借用通道]
-    C --> C1[claude: 桌面认证套件]
-    C --> C2[qoder: 客户端拉起无 start]
-    C --> C3[zcode: deep-link]
-    C --> C4[workbuddy_ai: 无 instance]
-    C --> C5[antigravity: 通用 Account 体系]
-```
+| 形态 | Provider | 说明 |
+|---|---|---|
+| Chromium 式加密(v10/v11) | Windsurf | 31 篇 M2;同类 Electron 工具同型 |
+| VSCode 系 state.vscdb | Windsurf(候选扫描)/部分 | 31 篇 |
+| 自有格式 | 逐家 `Xxx_instance` 内实现 | 深潜按需 |
 
-### 2.4 新增 provider 时先查本矩阵
+---
 
-- 走标准三件套还是特例(对照 30 篇步骤清单);
-- 是否地区变体(决定模块命名与命令前缀);
-- 是否要进 CLI `Platform` 枚举(15 篇:当前仅三平台);
-- 是否被其他 provider 借用通道(改协议时查借用方 include 列表)。
+## 2. 使用指南
+
+### 2.1 按任务找篇目
+
+| 任务 | 先读 |
+|---|---|
+| 新增 provider | 30 篇 1.3 六步+10 篇四问 |
+| 排查某家登录失败 | 12 篇(回环)→对应实例篇差异节 |
+| 排查某家切换后凭据不生效 | 30 篇 M4(目标 App 加密)→实例篇 |
+| 改共享索引基建 | 30 篇 2.5 联动表(全部 provider) |
+
+### 2.2 本篇未覆盖
+
+- 各家命令逐个签名(按需用 `sr_tools.py outline <文件>` 生成);
+- qoder_cn 文件命名核实 `[待核]`;github_copilot/codebuddy 命令计数见 14 篇 grep;
+- WorkBuddy/Grok/Zed/Trae/Cursor/Minimax 逐家深潜——**模式同构,差异点建议按需增补实例篇**(当前用本矩阵+30 篇覆盖)。
+
+---
 
 ## 3. 证据、缺口与源码索引
 
-- 已回核:16 行矩阵的文件存在性(逐 provider 枚举命令);qoder/claude/zcode 特例的命令面;关联模块文件存在性。
-- `[源码未确认]`:各 provider oauth 模块内部差异(仅 windsurf/kiro 深入,见 12/31/32);`src-tauri/src/modules/chatgpt_plan.rs`、`src-tauri/src/modules/qoder_native.rs`、`src-tauri/src/modules/t3code_qoder_provider.rs`、antigravity 群内部。
-- `[推断]`:「qoder 登录由客户端拉起」由命令面组合(open_client + 无 start)推断。
-- 源码索引:矩阵各行以文件存在性为准(枚举命令可复现);特例锚点:`src-tauri/src/lib.rs:361:handle_zcode_oauth_deep_links`;`src-tauri/src/modules/codex_account.rs:6-8:借用provider分片`。
-- 关联:30(模式)、31/32/33(实例)、12(OAuth)、15(CLI)、20(codex)。
+- **已回核**:三件套存在性为当日 `ls src-tauri/src/modules/` 枚举;命令族计数见 14 篇;深潜篇行号各自已核。
+- **`[待核]`**:qoder_cn 命名;GitHub Copilot 命令数。
+- **源码索引**:`src-tauri/src/modules/`(三件套命名法 `Xxx_account/_instance/_oauth`);core 平行件:`crates/cockpit-core/src/modules/` 同名文件(windsurf/kiro/cursor/qoder/codebuddy/trae/minimax_code/github_copilot/grok)。
+- **关联**:30(模式)、31-33(实例)、14(命令族)、10-11(共享存储)。

@@ -1,124 +1,195 @@
-# Codex 会话管理与 CLI 守护进程(第四层)
+# Codex 会话管理与 CLI 守护进程
 
-> 代码基准:`adrian@a243d9415da9a45a61dc9f98451c615bfad4ffcd`(工作区干净)。核实日期:2026-11-28。范围:Codex CLI 守护进程的控制面(Unix/Windows 控制套接字、重启语义)、终端续跑路径(`cli_resume`)、会话/历史相关模块地图(会话索引、远程会话、历史投影修复、resume/history 库);注入式恢复在 24 篇展开。
+> 代码基准:`adrian@b5024ba9`(HEAD,即文档库提交;被描述代码与建库基准 `a243d941` 一致,之后无应用源码改动;工作区干净)。核实日期:2026-11-28。范围:①会话管理器——跨实例的会话列表/回收站/同步/导出导入/token 统计(以 UI 面为纲,后端模块给指针);②**CLI 守护进程控制面**——官方 Codex CLI app-server 是跨 profile 共享的,账号/档案变更后 GUI 通知并可按需重启(Unix 控制 socket/Windows 分支);③**自动化服务器**(15 篇 CLI 的服务器端)——状态文件、端口、令牌、协议版本。**不覆盖**:会话后端模块内部(索引/投影/修复,`[源码未确认]`)、注入式恢复(24 篇)、CLI 客户端(15 篇)。
 
 ## 0. 结论速览
 
-### 0.1 现在做什么
+### 0.1 这项能力现在能做什么
 
-Codex CLI 有自己的常驻 app-server 守护进程;Cockpit 在切换账号/配置后需要让守护进程用新身份重启,通过 `CODEX_HOME/app-server-control/app-server-control.sock` 控制套接字探测与重启,重启结果分「已重启/工作区已确认/未确认」三态。用户从终端续跑一个 Codex 会话时,GUI 可以把续跑转发给本应用(01 篇的三分支之一),由 `codex_instance_cli_resume` 组装命令拉起。
+会话管理器让用户在一个界面里管理**所有 Codex 实例**的会话:按工作目录分组浏览、查 token 消耗、删除进回收站、在实例间同步、导出为 ZIP 再导入。CLI 守护进程面解决一个隐蔽问题:**官方 CLI 的守护进程(app-server)是跨 profile 共享的**,Cockpit 换了账号/档案后,旧守护进程还拿着旧凭据——GUI 检测到变更就提示「需要重启守护进程」,确认后经控制 socket 重启并校验工作区。自动化服务器则是 15 篇 CLI 的另一半:GUI 在本地起 WebSocket,把状态(端口+令牌+协议版本)写进受保护的状态文件供 CLI 连接。
 
 ### 0.2 关键结论
 
 | # | 结论 | 证据 |
 |---|---|---|
-| 1 | 控制套接字固定相对路径 `app-server-control/app-server-control.sock`(位于 CODEX_HOME 下) | `src-tauri/src/modules/codex_cli_daemon.rs` · `const CONTROL_SOCKET` `+0`(行 13) |
-| 2 | 平台分支:Unix 直连 `UnixStream`;Windows 经 canonicalize + socket2 构造连接 | 同文件 · `connect_control_socket` `+0`(行 37)、`windows_control_socket_path` `+0`(行 59)、`connect_windows_control_socket` `+0`(行 71) |
-| 3 | 存活探测 250ms 超时:`daemon_is_listening` | 同文件 · `daemon_is_listening` `+0~+7`(行 49) |
-| 4 | 重启结果三态枚举 `RestartOutcome{Restarted, WorkspaceConfirmed, WorkspaceUnconfirmed}`(serde camelCase) | 同文件 · `enum RestartOutcome` `+0~+8`(行 29) |
-| 5 | 哨兵错误:`CODEX_CLI_DAEMON_RESTART_UNCONFIRMED`、`CODEX_CLI_DAEMON_WORKSPACE_MISMATCH` | 同文件 · 行 22-24 |
-| 6 | 长路径兜底:套接字路径超长时 `canonicalize` 到短运行时路径(代码注释直述) | 同文件 · `connect_control_socket +3~+6` |
-| 7 | 守护进程活动检测:`managed_daemon_is_idle`(cfg(unix),来自 include! 的 activity 分片) | 同文件 · 行 17-19 |
-| 8 | 续跑命令入口:`RUN_ARG` 匹配 → `run_from_terminal(instance, codex_home)`;01 篇启动分支即转到这里 | `src-tauri/src/commands/codex_instance_cli_resume.rs` · `RUN_ARG` `+0`(行 21)、`run_from_terminal` `+0`(行 23) |
-| 9 | 续跑内部有 `ResumeAttempt`/`wait`/`cli_command`/`same_home`/`is_cli_executable`/`CliOwner` 一族,含可执行体校验 | 同文件 outline(行 157-226) |
-| 10 | 会话侧模块群:`codex_local_access_session_index.rs`、`codex_local_access_remote_session.rs`、`codex_history_projection_repair*`、`codex_request_summary_session.rs`、`codex_app_injection_resume.rs`;库:`resume.sqlite`、`history.sqlite` | modules/ 文件清单 + 13 篇全景表 |
+| 1 | 状态文件字段比 CLI 读的多:GUI 写 `{ws_port, version(应用版本), pid, started_at, auth_token, automation_version}`,CLI serde 只取三字段——前后向兼容靠字段裁剪 | `src-tauri/src/modules/config.rs` · `init_server_status` `+0`(2858-2877);15 篇 `ServerStatus` |
+| 2 | 状态文件用**0600 秘密档原子写**(内含 auth_token);写入有日志「服务状态已保存: ws_port=…, pid=…」 | 同文件 · `save_server_status` `+0`(2833-2855) |
+| 3 | 端口两段式:配置里的偏好端口(`ws_port`)+运行时实际端口;WS 启动成功后经 `init_server_status` 落定 | 同文件 · `get_preferred_port` `+0`(2820)、`get_actual_port` `+0`(2826) |
+| 4 | CLI 守护进程模块的定位一句话:「Notify users after profile changes and restart the shared CLI daemon on request」 | `src-tauri/src/modules/codex_cli_daemon.rs` 模块 docstring(1) |
+| 5 | 重启结果三态:`Restarted`/`WorkspaceConfirmed`/`WorkspaceUnconfirmed`;配套错误码 `CODEX_CLI_DAEMON_RESTART_UNCONFIRMED`/`WORKSPACE_MISMATCH` | 同文件 · `enum RestartOutcome` `+0`(29-35) |
+| 6 | Unix 控制 socket:`{codex_home}/app-server-control/app-server-control.sock`;**路径过长时回退短运行时 socket**(注释:「Long profile paths can point at a short runtime socket」) | 同文件 · `Const:CONTROL_SOCKET` `+0`、`connect_control_socket` `+0`(37) |
+| 7 | 会话列表是**跨实例聚合**的:按工作目录(cwd)分组、token 统计按组懒加载、单飞防重复加载 | `src/components/codex/CodexSessionManager.tsx` · `loadSessions` `+0`(583-627)、`buildGroups` `+0`(84) |
+| 8 | 会话同步要求**至少两个实例**并需用户确认;导出先预览再 ZIP 落盘 | 同文件 · `handleSyncSessions` `+0`(877-908)、`handleExportSessions` `+0`(1237) |
+
+---
 
 ## 1. 生产视角
 
-### 1.1 用户能看到什么
+**小结**:三块能力的共同点是「官方 CLI 生态的接管面」——会话是 CLI 的历史、守护进程是 CLI 的常驻进程、自动化服务器是给 CLI 兄弟工具(cockpit-cli)的控制通道。
 
-- 切换 Codex 账号或改配置后,应用会处理正在运行的 CLI 守护进程:能确认工作区时平滑重启确认;不能确认时提示重启未确认/工作区不匹配(哨兵对应可见错误)。
-- 终端里用特定参数把续跑请求转给 Cockpit(01 篇三分支),由应用带正确环境变量(`COCKPIT_TOOLS_DATA_DIR`/`CODEX_HOME`)拉起 CLI 续跑;缺实例名时报「缺少要续跑的 Codex 实例或目录」。
-- 会话历史页/请求摘要能看到按会话组织的数据;历史损坏时有修复机制兜底(投影修复模块)。
+### 1.1 参与者、真实入口与前置条件
 
-### 1.2 生产流程图
+| 能力 | 入口 | 前置条件 | 用户可见结果 |
+|---|---|---|---|
+| 会话管理器 | Codex 账号页的会话管理入口 | 至少一个实例有会话 | 分组列表/token 统计/回收站/同步按钮 |
+| 守护进程通知 | 档案变更后的通知条(CodexCliDaemonNotice) | 检测到守护进程与当前配置不一致 | 「重启守护进程」按钮+复制诊断 |
+| 自动化服务器 | 随 GUI 启动 | 本地端口可绑 | cockpit-cli 可用(15 篇) |
+
+### 1.2 生产主流程图(守护进程重启,本篇最有价值的流程)
 
 ```mermaid
 flowchart TD
-    A[切换账号/配置变更] --> B{守护进程在监听?<br/>250ms 探测}
-    B -->|否| C[无需处理]
-    B -->|是| D[经控制套接字发起重启]
-    D --> E{工作区可确认?}
-    E -->|是| F[WorkspaceConfirmed]
-    E -->|否| G[WorkspaceUnconfirmed<br/>RESTART_UNCONFIRMED 提示]
-    H[终端续跑请求] --> I{首参 == RUN_ARG?}
-    I -->|是| J[应用接管: 设环境变量<br/>校验 CLI 可执行 → 拉起续跑]
-    I -->|否| K[普通 GUI 启动]
-    L[会话/历史数据] --> M[session_index/remote_session<br/>投影修复兜底]
+    C[用户改了账号/档案] --> D{CLI 守护进程是否受影响?}
+    D -->|否| NONE[无通知]
+    D -->|是| N[通知条: 建议重启共享守护进程]
+    N --> U{用户点重启}
+    U --> S[经控制 socket 连接守护进程]
+    S --> W{工作区校验}
+    W -->|一致| OK[WorkspaceConfirmed<br/>守护进程带新配置重启]
+    W -->|无法确认| UNC[WorkspaceUnconfirmed<br/>错误码 RESTART_UNCONFIRMED]
+    UNC --> DIAG[用户可复制诊断信息]
+    OK --> DONE[后续 CLI 会话用新凭据]
 ```
 
-- 前提:CODEX_HOME 正确;套接字由 Codex CLI app-server 创建。
-- 分支:平台两路;重启三态;续跑接管/直启两路。
-- 终点:守护进程以新身份运行;续跑会话恢复。
+- **前提**:守护进程在跑(否则无需重启);控制 socket 可连。
+- **分支**:工作区确认与否两态;通知可忽略(旧凭据继续用,直到用户主动重启)。
+- **终点**:守护进程与新 profile 一致;或用户知情地保持现状。
+
+### 1.3 输入、处理、输出与接收方
+
+| 环节 | 输入 | 实际处理 | 输出 | 失败时 |
+|---|---|---|---|---|
+| 会话列表 | 实例集合+标题过滤 | 跨实例聚合→cwd 分组 | 会话组 | 单实例失败不拖垮整体 |
+| token 统计 | 组内 sessionIds | 懒加载+版本号防旧 | 每会话 token 数 | 静默降级(不阻塞列表) |
+| 同步 | 目标实例 | 跨实例复制会话 | 汇总消息 | 少于两实例直接拒绝 |
+| 导出 | 选中会话 | 预览→ZIP 写盘 | .zip 文件 | 取消无副作用 |
+| 守护进程重启 | 用户确认 | 控制socket→重启→工作区校验 | 三态结果 | 未确认→错误码+可复制诊断 |
+| 自动化状态 | WS 端口+令牌 | 0600 原子写状态文件 | cockpit-cli 可连 | 写失败 CLI 报 host unavailable |
+
+### 1.4 业务分支、异常表现、重复操作与边界
+
+| 场景 | 用户看到 | 底层 |
+|---|---|---|
+| 会话列表重复点击加载 | 只发一次请求 | `loadSessionsPromiseRef` 单飞 |
+| 旧统计响应晚到 | 不覆盖新数据 | tokenStatsVersionRef 版本号 |
+| 只装了一个实例点「同步」 | 「至少需要两个实例才能同步会话」 | 实例数检查 |
+| 守护进程拿旧凭据继续跑 | 用户已被告知(通知条可关) | 通知不强制 |
+| GUI 重启后 CLI 连不上 | CLI 报「host unavailable」 | 状态文件随 GUI 生命周期 |
+| 超长 CODEX_HOME 路径 | 仍能连守护进程 | socket 路径回退 |
+
+**边界与非目标**:会话管理不修改会话内容(只搬移/增删);守护进程重启不改动 CODEX_HOME 数据;自动化服务器只服务 cockpit-cli 协议(不含 /oauth-callback,那是 12 篇的另一个服务器)。
+
+### 1.5 一次真实操作示例
+
+**主例:换号后重启共享 CLI 守护进程**
+
+1. 用户在 Cockpit 里把 Codex 当前账号从 A 切到 B;GUI 检测到共享守护进程仍持有 A 的凭据,弹通知条。
+2. 用户点「重启守护进程」→ GUI 经 `{CODEX_HOME}/app-server-control/app-server-control.sock` 连上守护进程下发重启。
+3. 重启后做工作区校验:确认守护进程工作区与当前 profile 一致 → `WorkspaceConfirmed`,通知条消失。
+4. 此后用户在终端跑 `codex` CLI,守护进程带 B 的凭据工作。
+
+**失败对照**:socket 存在但工作区无法确认(如守护进程半死) → `WorkspaceUnconfirmed`,通知条转为错误态并提供「复制诊断」;用户复制信息反馈——**不会**出现「显示重启成功但 CLI 仍用旧号」的静默错位。
+
+---
 
 ## 2. 开发视角
 
+**小结**:三块分别住在 codex_cli_daemon.rs(827 行)、config.rs 状态段、CodexSessionManager.tsx(1600+ 行)+后端会话模块群;自动化 handlers 在 `src-tauri/src/modules/automation/`(全路径见下表)。
+
 ### 2.1 实现地图
 
-| 职责 | 锚点 |
-|---|---|
-| 控制套接字与探测 | `src-tauri/src/modules/codex_cli_daemon.rs` · `CONTROL_SOCKET` `+0`(行 13)、`connect_control_socket` `+0`(行 37)、`daemon_is_listening` `+0`(行 49) |
-| Windows 分支 | 同文件 · `windows_control_socket_path` `+0`(行 59)、`connect_windows_control_socket` `+0`(行 71,socket2) |
-| 重启语义 | 同文件 · `enum RestartOutcome` `+0`(行 29)、`RESTART_UNCONFIRMED`/`WORKSPACE_MISMATCH`(行 22-24)、`restart_notice` `+0`(行 140)、`RestartNotices` `+0`(行 173)、`begin_probe` `+0`(行 182) |
-| 对端进程识别 | 同文件 · `daemon_peer_pid` `+0`(行 94) |
-| 活动检测 | 同文件 · `managed_daemon_is_idle`(行 19,来自 `codex_cli_daemon_activity.rs` include! 分片,`#[path]` 挂载) |
-| 续跑命令 | `src-tauri/src/commands/codex_instance_cli_resume.rs` · `RUN_ARG` `+0`(行 21)、`run_from_terminal` `+0`(行 23)、`run` `+0`(行 36)、`start_after_switch` `+0`(行 58)、`start` `+0`(行 90)、`ResumeAttempt` `+0`(行 157)、`cli_command` `+0`(行 181)、`is_cli_executable` `+0`(行 218)、`CliOwner` `+0`(行 226) |
-| 终端入口(转发) | `src-tauri/src/lib.rs` · `try_run_codex_cli_resume` `+0`(行 33,设 env 后调 `run_from_terminal`) |
-| 会话索引/远程会话 | `src-tauri/src/modules/codex_local_access_session_index.rs`、`codex_local_access_remote_session.rs`(未读 `[源码未确认]`) |
-| 历史修复 | `src-tauri/src/modules/codex_history_projection_repair.rs`(+ 同名目录)、`codex_session_visibility_sqlite_repair.rs`(未读) |
-| 请求摘要 | `src-tauri/src/modules/codex_request_summary_session.rs`(未读) |
-| 库 | `resume.sqlite`、`history.sqlite`(13 篇全景) |
-| 注入恢复 | `src-tauri/src/modules/codex_app_injection_resume.rs`(24 篇) |
+| 职责 | 文件 · 符号 | 说明 |
+|---|---|---|
+| 守护进程控制 | `src-tauri/src/modules/codex_cli_daemon.rs` · `Const:CONTROL_SOCKET` `+0`(13)、`enum RestartOutcome` `+0`(32)、`connect_control_socket` `+0`(37)、`managed_daemon_is_idle`(activity 模块再导出) | 827 行;unix 主路径+windows 分支 |
+| 守护进程活动 | 同目录 `codex_cli_daemon_activity.rs`(`#[path]` 挂嵌套模块) | idle 判定 |
+| 状态文件 | `src-tauri/src/modules/config.rs` · `init_server_status` `+0`(2858)、`save_server_status` `+0`(2833)、`get_preferred_port` `+0`(2820)、`get_actual_port` `+0`(2826) | 0600 原子写 |
+| 自动化 handlers | `src-tauri/src/modules/automation/`(mod.rs 385 行+accounts.rs+quotas.rs) | 内部未逐行读 `[源码未确认]` |
+| 会话管理器 UI | `src/components/codex/CodexSessionManager.tsx` · `loadSessions` `+0`(583)、`buildGroups` `+0`(84)、`loadTokenStatsForGroups` `+0`(629)、`loadTrashedSessions` `+0`(673)、`handleSyncSessions` `+0`(877)、`handleExportSessions` `+0`(1237)、`openSessionAtInstance` `+0`(1555) | 1600+ 行 |
+| 会话后端 | `codex_session_visibility_projects.rs`、`codex_session_history_sanitize.rs`(`create` `+0` 515)等 | 指针;内部未逐行读 |
+| 通知 UI | `src/components/CodexCliDaemonNotice.tsx` · `CodexCliDaemonNotice` `+0`(27) | close/copy/restart |
+| CLI resume | `src-tauri/src/main.rs` `cli_resume` 分支(01 篇三启动器之一) | 指针 |
 
-### 2.2 真实数据流(自然语言)
+### 2.2 真实调用链与关键源码锚点
 
-账号切换完成后,重启协调器先花 250ms 探测 `CODEX_HOME` 下的控制套接字:连不上说明守护进程本来就没跑,无事可做;连得上就发起重启。这里有个工程细节:如果 profile 路径太长导致套接字地址解析失败,会先 `canonicalize` 成真实短路径再连(注释:「长 profile 路径可能指向短运行时套接字」)。重启是异步等待确认的:`daemon_peer_pid` 能识别对端进程,配合 `begin_probe` 的工作区探测把结果归入三态——`WorkspaceConfirmed`(确认是新身份新工作区)最理想;确认不了就 `WorkspaceUnconfirmed` 并以 `CODEX_CLI_DAEMON_RESTART_UNCONFIRMED` 让上层决定是否提示;工作区对不上则 `CODEX_CLI_DAEMON_WORKSPACE_MISMATCH`。终端续跑是另一条入口:`try_run_codex_cli_resume` 匹配 `RUN_ARG` 后**在任何配置/工作线程初始化之前**设置两个环境变量(01 篇),再交 `run_from_terminal` → `run` → `start`;`ResumeAttempt`/`wait` 负责等待,`cli_command` 组装命令行,`is_cli_executable`+`CliOwner` 确保用的 CLI 是预期的可执行体(防止 PATH 上的冒牌货)。
+| 步骤 | 调用方 | → | 被调用方 | 关键逻辑 |
+|---|---|---|---|---|
+| D1 | WS 启动完成(调用点) | 落盘 | `init_server_status` `+0` | 实际端口+新令牌→ServerStatus→0600 原子写 |
+| D2 | cockpit-cli(15 篇) | 读 | 同一状态文件 | serde 只取三字段 |
+| D3 | 档案变更检测(调用点) | 通知 | `CodexCliDaemonNotice` `+0` | readNotice/close/copy/restart |
+| D4 | 用户重启 | 异步 | `connect_control_socket` `+0` | unix socket;长路径回退 |
+| D5 | 重启流程 | 校验 | 工作区确认 | RestartOutcome 三态 |
+| S1 | 会话管理器挂载 | 异步 | `loadSessions` `+0` | 单飞 promise;跨实例聚合;cwd 分组 |
+| S2 | 组展开 | 懒加载 | `loadTokenStatsForGroups` `+0` | 版本号防旧响应(642/647) |
+| S3 | 同步按钮 | 确认 | `handleSyncSessions` `+0` | ≥2 实例+确认框→`syncThreadsAcrossInstances` |
+| S4 | 导出 | 两段 | 预览→`saveFileDialog`→确认 | zip 过滤器 |
 
-### 2.3 开发实现图
+### 2.3 字段、转换、状态、持久化
+
+| 数据 | 结构 | 锚点 | 存储 |
+|---|---|---|---|
+| 服务状态 | `{ws_port, version, pid, started_at, auth_token, automation_version}` | `init_server_status` `+0` | 0600 JSON,随 GUI 生命周期 |
+| 重启结果 | `RestartOutcome`(camelCase) | `enum RestartOutcome` `+0` | 返回调用方/错误码 |
+| 会话记录 | `CodexSessionRecord{sessionId, cwd, locations[], …}` | `buildGroups` 使用面 | 各实例 CODEX_HOME(后端读) |
+| token 统计 | per-session map+版本号 | `loadTokenStatsForGroups` `+0` | 内存 |
+
+### 2.4 核心机制与 why(每条含设计动机/失效条件/影响面)
+
+**M1 共享守护进程为什么要「通知+确认」而不是静默重启** —— 模块 docstring 一句话定位;三态结果+错误码。**为什么**:守护进程是**跨 profile 共享**的——静默重启会打断用户正在跑的 CLI 会话;工作区校验(WorkspaceUnconfirmed)防止「重启了但没对齐」的假成功。**不这样会怎样**:换号后 CLI 继续用旧凭据(静默错位),或强制重启打断工作。**失效条件**:windows 分支能力弱于 unix(socket 语义不同)——同一语义两平台实现深度不同。**影响面**:任何「改了 profile」的路径都要评估是否触发通知;24 篇注入恢复也要对齐。
+
+**M2 状态文件是 GUI 生命周期的镜像** —— pid/started_at 进文件;GUI 死了文件内容即过期,CLI 连不上自然报错。**为什么**:让「GUI 在不在」由「能不能连上」判断,而不是 CLI 去猜;pid 供诊断。**不这样会怎样**:陈旧端口/令牌导致 CLI 连到别的进程。**影响面**:状态文件不做 GC——依赖「连接失败=GUI 不在」的判定;15 篇 M2 令牌门。
+
+**M3 会话列表「聚合+懒统计」两层加载** —— 列表先出(快),token 统计按组懒加载(慢),版本号作废旧响应。**为什么**:token 统计要读会话体,慢;列表不能等它。**不这样会怎样**:快速切换分组时旧统计覆盖新分组。**影响面**:新增会话字段同样遵循「列表快、详情慢」两段。
+
+**M4 socket 路径回退** —— 长路径不能建 unix socket(108 字节限制),回退短运行时 socket。**为什么**:CODEX_HOME 带 profile 后缀时路径超限,否则守护进程永远连不上。**影响面**:任何新增 socket 使用都要预防同坑(26 篇网关若有 socket 需复用该模式)。
+
+**M5 会话导出走「预览→确认→落盘」** —— 先 `previewSessionExport` 给用户看清单(可去条目),再写 ZIP。**为什么**:会话可能含敏感上下文;预览让用户知情,去条目让导出可控。**影响面**:导入侧对应「预览/选择就绪项」(1447 起)。
+
+### 2.5 开发实现图
 
 ```mermaid
 flowchart LR
-    subgraph DAEMON[守护进程协调]
-        SW[切号/配置变更] --> PR["daemon_is_listening<br/>(250ms)"]
-        PR -->|监听中| RS[重启发起]
-        PR -->|未监听| IDLE[跳过]
-        RS --> OC{RestartOutcome}
-        OC --> RC[WorkspaceConfirmed]
-        OC --> RU[WorkspaceUnconfirmed<br/>RESTART_UNCONFIRMED]
-        OC --> WM[WORKSPACE_MISMATCH]
-        RS --- CS["控制套接字<br/>app-server-control.sock<br/>(unix: UnixStream / win: socket2)"]
+    subgraph CLI_daemon[CLI 守护进程面]
+        CHANGE[档案变更检测] --> NOTICE[CodexCliDaemonNotice]
+        NOTICE -->|用户重启| SOCK[控制 socket<br/>长路径回退]
+        SOCK --> RES{工作区校验}
+        RES -->|Confirmed| OKC[守护进程带新配置运行]
+        RES -->|Unconfirmed| DIAG[错误码+复制诊断]
     end
-    subgraph RESUME[终端续跑]
-        T[终端 args] --> L["lib.rs try_run_codex_cli_resume:33<br/>设 COCKPIT_TOOLS_DATA_DIR/CODEX_HOME"]
-        L --> RFT["cli_resume.rs run_from_terminal:23"]
-        RFT --> ST[start:90 → ResumeAttempt/wait]
-        ST --> CC[cli_command + is_cli_executable]
+    subgraph AUTO[自动化服务器]
+        WS[WS 启动] --> INIT[init_server_status<br/>0600 原子写]
+        INIT --> SF[(状态文件<br/>port/pid/token/version)]
+        SF --> CLICLI[cockpit-cli(15 篇)]
+        WS --> H[automation/ handlers<br/>accounts/quotas]
     end
-    subgraph SESSION[会话数据面]
-        SI[codex_local_access_session_index]
-        RSe[remote_session]
-        HP[codex_history_projection_repair]
-        DB[(resume.sqlite / history.sqlite)]
+    subgraph SESS[会话管理器]
+        UI[CodexSessionManager] --> AGG[跨实例聚合<br/>单飞+cwd 分组]
+        UI --> ST[token 统计懒加载+版本号]
+        UI --> TR[回收站/同步/导出导入]
     end
-    SESSION --> DB
 ```
 
-### 2.4 异常对照表
+- **前提**:守护进程/WS/实例各自在线。
+- **分支**:确认/未确认;单实例/多实例。
+- **终点**:三方各自与当前 profile 对齐。
 
-| 异常 | 哨兵/行为 | 出处 |
-|---|---|---|
-| 探测超时 | 视为未监听 | `daemon_is_listening +1~+6` |
-| 重启未确认 | `CODEX_CLI_DAEMON_RESTART_UNCONFIRMED` | 行 22 |
-| 工作区不匹配 | `CODEX_CLI_DAEMON_WORKSPACE_MISMATCH` | 行 24 |
-| 续跑缺参 | 中文错误「缺少要续跑的 Codex 实例或目录」退出码 1 | `lib.rs · try_run_codex_cli_resume +17` |
-| 套接字路径超长 | canonicalize 兜底 | `connect_control_socket +3~+6` |
-| CLI 不可执行/属主不符 | `is_cli_executable`/`CliOwner` 校验失败(内部未读 `[源码未确认]`) | `src-tauri/src/commands/codex_instance_cli_resume.rs:218/226` |
+### 2.6 后续引用与修改联动清单
+
+| 改动 | 必须同步检查 |
+|---|---|
+| `ServerStatus` 字段 | CLI `ServerStatus` serde 兼容(裁剪式解析);15 篇 M2 |
+| `RestartOutcome`/错误码 | 前端通知条文案与 i18n |
+| 控制 socket 路径 | 长路径回退必须保留(M4) |
+| 会话聚合字段 | 后端会话模块与 UI 两段加载约定(M3) |
+| automation handlers | 协议常量两侧 bump(15 篇 M4) |
+
+**本篇未覆盖**:会话后端模块群内部(索引/投影/修复 `[源码未确认]`);`automation/` handlers 内部 `[源码未确认]`;`codex_cli_daemon.rs` 重启流程函数体(模块定位+类型已证,流程未逐行读 `[源码未确认]`)。
+
+---
 
 ## 3. 证据、缺口与源码索引
 
-- 已回核:`src-tauri/src/modules/codex_cli_daemon.rs` 行 13-74 函数体;`src-tauri/src/commands/codex_instance_cli_resume.rs` outline;`src-tauri/src/lib.rs` 转发分支(01 篇)。
-- `[源码未确认]`:重启流程函数体(行 94 之后)、activity 分片内部、`src-tauri/src/commands/codex_instance_cli_resume.rs` 行 23-226 函数体、会话索引/远程会话/历史修复内部。
-- `[推断]`:「守护进程由 Codex CLI app-server 创建」(套接字命名与用途推断);CliOwner 防冒牌语义。
-- `[待运行验证]`:重启三态与续跑实际表现。
-- 源码索引:`src-tauri/src/modules/codex_cli_daemon.rs:13:CONTROL_SOCKET;29:RestartOutcome;37:connect_control_socket;49:daemon_is_listening;59:windows_control_socket_path;94:daemon_peer_pid;140:restart_notice`;`src-tauri/src/commands/codex_instance_cli_resume.rs:21:RUN_ARG;23:run_from_terminal;90:start;157:ResumeAttempt;181:cli_command;218:is_cli_executable`;`src-tauri/src/lib.rs:33:try_run_codex_cli_resume`。
-- 关联:01(启动分支)、20(账号切换)、24(注入恢复)、21(代理)。
+- **已回核**:`codex_cli_daemon.rs` 1-50(头部+类型);`src-tauri/src/modules/config.rs` 2820-2877;`CodexSessionManager.tsx` 62-127、553-960、1197-1618(关键回调);`CodexCliDaemonNotice.tsx` 组件签名;automation 目录与规模。
+- **`[推断]`**:「状态文件随 GUI 生命周期」由 pid 字段与 CLI 连接失败语义组合推断。
+- **`[源码未确认]`**:见 2.6 未覆盖清单。
+- **源码索引**:`src-tauri/src/modules/codex_cli_daemon.rs:13:CONTROL_SOCKET;29:RestartOutcome;37:connect_control_socket`;`src-tauri/src/modules/config.rs:2820:get_preferred_port;2833:save_server_status;2858:init_server_status`;`src/components/codex/CodexSessionManager.tsx:84:buildGroups;583:loadSessions;629:loadTokenStatsForGroups;877:handleSyncSessions;1237:handleExportSessions`;`src/components/CodexCliDaemonNotice.tsx:27:CodexCliDaemonNotice`。
+- **关联**:15(CLI 客户端)、24(App 注入恢复)、01(启动器)、14(命令面)。

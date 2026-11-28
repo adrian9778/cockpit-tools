@@ -1,62 +1,41 @@
 {
-  "task": "cockpit-tools 源码文档库全新生成(形态A四层, 全库均衡, ~28篇)",
+  "task": "源码文档库八条门禁加深重写(标杆先行: 21→03, 用户确认风格后全量推进)",
+  "previous_task": {
+    "name": "形态A四层全新生成(30篇)",
+    "result": "completed, 最终校验 refs=503 broken=0, 记录见 git b5024ba9"
+  },
   "baseline": {
     "branch": "adrian",
-    "head": "a243d9415da9a45a61dc9f98451c615bfad4ffcd",
-    "head_short": "a243d941",
+    "head": "b5024ba91bf05e0ae0e7511187bca33927eed5ff",
+    "head_short": "b5024ba9",
+    "doc_baseline_commit": "b5024ba9 (文档库提交, 被描述代码基准仍为 a243d941)",
     "worktree": "clean (仅未跟踪 AGENTS.md / scripts/sync.sh, 非应用源码, 不纳入范围)",
     "verified_date": "2026-11-28"
   },
   "user_decisions": {
-    "shape": "形态A 四层文档库",
-    "scope": "全库均衡覆盖",
-    "size": "尽量全 ~25-30 篇",
-    "commit": "不 commit, 只写盘"
+    "scope": "标杆先行: 先重写 21 代理引擎 + 03 主链路拆解, 用户确认风格后推进其余篇目",
+    "deferred_subsystems": "新增深潜篇(26-local_access 本地访问网关、27-client_proxy 客户端代理等), 补进 README 导航",
+    "commit": "全部完成后统一 commit, 不逐篇提交",
+    "spec_version": "UPDATE-SPEC v2(八条硬门禁版)"
   },
-  "mode": "main-agent-executor(串行, 每篇一落盘一verify一状态回写)",
+  "mode": "main-agent-executor(串行, 每篇一落盘一verify一八条自检一状态回写)",
   "current_unit": "DONE",
   "current_phase": "completed",
   "completed": [
-    "01-系统骨架与生产总览.md",
-    "02-一次真实操作-从启动到账号就绪.md",
-    "03-主链路逐环节拆解.md",
-    "10-账号存储与身份模型.md",
-    "11-加密与凭据安全.md",
-    "12-OAuth接入模式.md",
-    "13-数据库与账号分组.md",
-    "14-Tauri命令层与IPC契约.md",
-    "15-Cockpit-CLI.md",
-    "20-Codex-账号体系与配额同步.md",
-    "21-Codex-代理引擎与Sidecar.md",
-    "22-Codex-唤醒调度与配额刷新.md",
-    "23-Codex-会话管理与CLI守护进程.md",
-    "24-Codex-App注入与运行时增强.md",
-    "25-Codex-账号导入与迁移.md",
-    "30-Provider-三件套模式.md",
-    "31-Windsurf-Provider-实例.md",
-    "32-Kiro-Provider-实例.md",
-    "33-Claude-Provider-实例.md",
-    "34-Provider-矩阵与差异一览.md",
-    "40-前端架构与启动链.md",
-    "41-Zustand-Store-体系.md",
-    "42-Service-层与invoke契约.md",
-    "43-组件与页面结构.md",
-    "44-i18n体系.md",
-    "45-前端测试体系.md",
-    "50-配置-数据目录与Profile.md",
-    "51-构建开发环境与脚本.md",
-    "52-版本发布与CI.md",
-    "README.md",
-    "00-docs-style-guide.md"
+    "标杆: 21-Codex-代理引擎与Sidecar(298行) 03-主链路逐环节拆解(301行)",
+    "后端: 10/11/12/13/14/15(六篇)",
+    "Codex: 20/22/23/24/25 + 新增深潜 26-local_access(174文件全景) 27-client_proxy(五档模式) 28-目录与绑定",
+    "Provider: 30-模式 31/32/33-实例 34-矩阵",
+    "前端: 40/41/42/43/44/45(六篇)",
+    "工程: 50/51/52 + 收尾 01-骨架 02-主线走读 00-规范v2 README终版"
   ],
   "failed_paused": [],
-  "updated_at": "2026-11-28T16:40:00+08:00",
+  "audit_notes": "建库版(b5024ba9)通过旧版机械校验(503 引用 0 失效/每篇 2 图/表齐)但缺八条门禁: 29/30 篇无例子小节、生产视角 4-8 bullet、why 分析缺位、深水区整块 [源码未确认]。根因=skill 八条门禁在建库提交约 50 分钟后才写入(14:22 vs 13:32)。",
   "final_verification": {
-    "files": 31,
-    "refs": 503,
+    "files": 34,
+    "refs": 448,
     "broken": 0,
-    "symbol_checked": 128,
-    "symbol_false_positives": 11,
-    "structure": "pass"
-  }
+    "note": "全库 sweep 一次通过;各篇 verify 单独通过+符号级 offset 实测"
+  },
+  "notes": "八条门禁全量落地: 每篇例子+失败对照、机制why(M节)、生产/开发双层、四维自检; 3 篇新增深潜消化原 [源码未确认] 深水区"
 }
