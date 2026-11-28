@@ -1,0 +1,222 @@
+{
+  "note": "每单元生命周期: pending → evidence_collected → outlined → drafted → verified → completed。每篇落盘后回写本文件。",
+  "units": [
+    {
+      "file": "README.md",
+      "layer": "导航",
+      "source_scope": "全库",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "00-docs-style-guide.md",
+      "layer": "规范",
+      "source_scope": "全库记法约定",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "01-系统骨架与生产总览.md",
+      "layer": "L1",
+      "source_scope": "main.rs/lib.rs/Cargo.toml/package.json/三大crate+SPA",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "02-一次真实操作-从启动到账号就绪.md",
+      "layer": "L2",
+      "source_scope": "main.rs run()→前端启动→账号导入→代理就绪",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "03-主链路逐环节拆解.md",
+      "layer": "L3",
+      "source_scope": "02同一链路逐跳",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "10-账号存储与身份模型.md",
+      "layer": "L4",
+      "source_scope": "cockpit-core account.rs/atomic_write.rs/账号索引/回收站",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "11-加密与凭据安全.md",
+      "layer": "L4",
+      "source_scope": "account_file_crypto.rs/凭据blob",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "12-OAuth接入模式.md",
+      "layer": "L4",
+      "source_scope": "*_oauth.rs 三件套",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "13-数据库与账号分组.md",
+      "layer": "L4",
+      "source_scope": "rusqlite/account_groups_store/query-and-migration-rules",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "14-Tauri命令层与IPC契约.md",
+      "layer": "L4",
+      "source_scope": "lib.rs generate_handler/commands/",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "15-Cockpit-CLI.md",
+      "layer": "L4",
+      "source_scope": "crates/cockpit-cli",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "20-Codex-账号体系与配额同步.md",
+      "layer": "L4",
+      "source_scope": "codex_account*(GUI+core)/quota_sync",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "21-Codex-代理引擎与Sidecar.md",
+      "layer": "L4",
+      "source_scope": "codex_proxy_*/sidecars/{mihomo,sing-box}/scripts/prepare-proxy-engine.cjs",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "22-Codex-唤醒调度与配额刷新.md",
+      "layer": "L4",
+      "source_scope": "wakeup scheduler 相关",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "23-Codex-会话管理与CLI守护进程.md",
+      "layer": "L4",
+      "source_scope": "codex_cli_daemon*/session manager",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "24-Codex-App注入与运行时增强.md",
+      "layer": "L4",
+      "source_scope": "codex_app_injection_*/statusline",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "25-Codex-账号导入与迁移.md",
+      "layer": "L4",
+      "source_scope": "codex_account_import/auto_local_import",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "30-Provider-三件套模式.md",
+      "layer": "L4",
+      "source_scope": "*_account/_instance/_oauth uniform trio",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "31-Windsurf-Provider-实例.md",
+      "layer": "L4",
+      "source_scope": "windsurf_*",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "32-Kiro-Provider-实例.md",
+      "layer": "L4",
+      "source_scope": "kiro_*",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "33-Claude-Provider-实例.md",
+      "layer": "L4",
+      "source_scope": "claude_*",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "34-Provider-矩阵与差异一览.md",
+      "layer": "L4",
+      "source_scope": "全provider对照",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "40-前端架构与启动链.md",
+      "layer": "L4",
+      "source_scope": "main.tsx/App.tsx/Guard/RENDERABLE_PAGE_VALUES",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "41-Zustand-Store-体系.md",
+      "layer": "L4",
+      "source_scope": "createProviderAccountStore工厂/序列计数器/缓存",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "42-Service-层与invoke契约.md",
+      "layer": "L4",
+      "source_scope": "src/services/123个包装",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "43-组件与页面结构.md",
+      "layer": "L4",
+      "source_scope": "components/pages/styles",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "44-i18n体系.md",
+      "layer": "L4",
+      "source_scope": "i18n/locales/check_locales.cjs",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "45-前端测试体系.md",
+      "layer": "L4",
+      "source_scope": "run_ts_tests.cjs/reactHookHarness/VM import map",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "50-配置-数据目录与Profile.md",
+      "layer": "L4",
+      "source_scope": "COCKPIT_TOOLS_DATA_DIR/VITE_COCKPIT_TOOLS_PROFILE/agtools.*",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "51-构建开发环境与脚本.md",
+      "layer": "L4",
+      "source_scope": "vite.config/tauri-dev.cjs/react-singleton/prepare",
+      "status": "completed",
+      "phase": "completed"
+    },
+    {
+      "file": "52-版本发布与CI.md",
+      "layer": "L4",
+      "source_scope": "release.yml/build-matrix/preflight/sync-version",
+      "status": "completed",
+      "phase": "completed"
+    }
+  ]
+}
